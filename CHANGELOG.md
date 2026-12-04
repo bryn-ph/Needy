@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.7.0-beta
 
 - Roll bars you haven't rolled on flash red for their last 10 seconds. Turn this off with Flash bars about to time out.
 - Fixed roll bars hanging around after you pass or greed while others are still rolling. They now go after a few seconds, and show the winner if the result is in by then.
