@@ -134,6 +134,7 @@ local function buildPages()
 	p:Check("Animations", nil, "animations")
 	p:Check("Flash new roll bars", nil, "flashBars",
 		function(on) ns.RollFrame.FlashShown(on) end)
+	p:Check("Flash bars about to time out", nil, "warnBars")
 
 	p:Header("Position")
 	p:Segmented("New bars stack", { { value = false, text = "Downwards" }, { value = true, text = "Upwards" } },
