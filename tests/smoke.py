@@ -59,6 +59,8 @@ function Obj:Hide() self.__shown = false; local f = self.__scripts.OnHide; if f 
 function Obj:SetShown(v) if v then self:Show() else self:Hide() end end
 function Obj:IsShown() return self.__shown end
 function Obj:IsVisible() return self.__shown end
+function Obj:SetAlpha(a) self.__alpha = a end
+function Obj:GetAlpha() return self.__alpha or 1 end
 function Obj:SetScript(name, fn) self.__scripts[name] = fn end
 function Obj:HookScript(name, fn) self.__scripts[name] = fn end
 function Obj:GetScript(name) return self.__scripts[name] end
@@ -493,6 +495,33 @@ run = lua.eval("""function(ns)
   assert(not plainBar.flash:IsShown(), "unticking stops it")
   local after = roll(9103, 333)
   assert(not (after.flash and after.flash:IsShown()), "unticked, new bars don't flash")
+  -- About to time out and you haven't rolled: a red pulse until you do, or it closes.
+  do
+    assert(ns.settings.warnBars, "the timeout flash is on by default")
+    local ending = roll(9104, 444)
+    ns.RollFrame.UpdateBar(ending)
+    assert(not (ending.warn and ending.warn:IsShown()), "not early on")
+    __advance(52)
+    ns.RollFrame.UpdateBar(ending)
+    assert(ending.warn and ending.warn:IsShown() and ending.warn.duration == math.huge, "flashes near the end")
+    ending.roll.myChoice = "greed"
+    ns.RollFrame.UpdateBar(ending)
+    assert(not ending.warn:IsShown(), "stops once you roll")
+    local other = roll(9105, 445)
+    __advance(55)
+    ns.RollFrame.UpdateBar(other)
+    assert(other.warn:IsShown(), "another one near the end")
+    ns.settings.warnBars = false
+    ns.RollFrame.UpdateBar(other)
+    assert(not other.warn:IsShown(), "unticked, it stops")
+    ns.settings.warnBars = true
+    ns.RollFrame.UpdateBar(other)
+    other.roll.closed = true
+    ns.Fire("ROLL_CLOSED", 9105)
+    assert(not other.warn:IsShown(), "and stops when the roll closes")
+    ns.RollFrame.Release(ending)
+    ns.RollFrame.Release(other)
+  end
   ns.Wishlist.Clear()
 
   -- The big number is yours, labelled, even when the history names you with your realm; the winner is on
@@ -538,6 +567,55 @@ run = lua.eval("""function(ns)
   assert(n == "12" and label == "You", "your late number is shown")
   local never = result({ Tester = { choice = "need" }, Grim = { choice = "need", roll = 87 } }, "Grim")
   assert(not animated(never) and never.status:GetText():find("Won by"), "gives up on a number that never comes")
+  local function released(bar) return not bar:IsShown() and bar.roll == nil end
+  local function tickTo(bar, seconds)
+    for _ = 1, seconds * 2 do
+      __advance(0.5)
+      if bar.roll then ns.RollFrame.UpdateBar(bar) end
+    end
+  end
+  -- A greed under someone's need never gets a number: no waiting for it.
+  nextID = nextID + 1
+  local under = roll(nextID, nextID)
+  ns.Fire("DROP_UPDATE", { key = "me" .. nextID, link = "|Hitem:" .. nextID .. "::::|h[Thing]|h", winner = "Grim",
+    rolls = { Tester = { choice = "greed", isSelf = true }, Grim = { choice = "need", roll = 87 } } })
+  assert(under.status:GetText():find("Won by"), "greed under a need: the winner straight away")
+  -- Out of it (passed, or greeded under a need) and the others are slow: the bar goes after a few seconds.
+  local function closed(choice, rolls)
+    nextID = nextID + 1
+    local bar = roll(nextID, nextID)
+    local drop = { key = "me" .. nextID, link = "|Hitem:" .. nextID .. "::::|h[Thing]|h", rolls = rolls }
+    ns.Fire("DROP_UPDATE", drop)
+    bar.roll.myChoice, bar.roll.closed = choice, true
+    ns.Fire("ROLL_CLOSED", nextID)
+    return bar, drop
+  end
+  local slow = closed("pass", { Tester = { choice = "pass", isSelf = true }, Grim = { choice = "none" } })
+  tickTo(slow, 3)
+  assert(slow:IsShown(), "a pass waits a moment for the result")
+  tickTo(slow, 2)
+  assert(released(slow), "then goes, rather than waiting out the others")
+  local outGreed = closed("greed", { Tester = { choice = "greed", isSelf = true }, Grim = { choice = "need", roll = 50 },
+    Bob = { choice = "none" } })
+  tickTo(outGreed, 5)
+  assert(released(outGreed), "the same for a greed under someone's need")
+  -- The result arriving while it fades brings it back, with the winner.
+  local caught, caughtDrop = closed("pass", { Tester = { choice = "pass", isSelf = true }, Grim = { choice = "none" } })
+  tickTo(caught, 4.5)
+  assert(caught:GetAlpha() < 1, "fading")
+  caughtDrop.rolls.Grim = { choice = "need", roll = 66 }
+  caughtDrop.winner = "Grim"
+  ns.Fire("DROP_UPDATE", caughtDrop)
+  ns.RollFrame.UpdateBar(caught)
+  assert(caught:IsShown() and caught:GetAlpha() == 1 and caught.status:GetText():find("Grim"), "a late result still shows")
+  tickTo(caught, 3)
+  assert(released(caught), "and then goes as usual")
+  -- Still in it (a greed nobody has needed over): waits out the roll for the result.
+  local hopeful = closed("greed", { Tester = { choice = "greed", isSelf = true }, Grim = { choice = "none" } })
+  tickTo(hopeful, 30)
+  assert(hopeful:IsShown() and hopeful.roll, "a greed that could still win waits for the roll to end")
+  tickTo(hopeful, 45)
+  assert(released(hopeful), "but not forever")
   local st = ns.Titles.Stats({ drops = { { key = "z", winner = "Grim", rolls = {
     ["Tester-Realm"] = { choice = "need", roll = 3, isSelf = true }, Grim = { choice = "need", roll = 90 } } } } })
   assert(st["Tester-Realm"].isSelf and not st.Grim.isSelf, "stats know which player is you")

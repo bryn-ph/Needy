@@ -9,6 +9,7 @@ ns.Defaults = {
 	barWidth = 360,
 	animations = true, -- the game's need-roll dice animation on results, pop-in for new bars
 	flashBars = false, -- a glow round each roll bar as it appears
+	warnBars = true, -- a red pulse round a bar you haven't rolled on as it's about to time out
 	theme = "original", -- look of the roll bars and Roll Log (UI/Themes.lua)
 	shareWishlist = true, -- tell guild and group (Needy users) which items you're after
 	wantsFrom = "guild", -- whose wishlists count: "group", or "guild" (group and guild)

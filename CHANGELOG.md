@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.0-beta
+
+- Roll bars you haven't rolled on flash red for their last 10 seconds. Turn this off with Flash bars about to time out.
+- Fixed roll bars hanging around after you pass or greed while others are still rolling. They now go after a few seconds, and show the winner if the result is in by then.
+
 ## v0.6.0-beta
 
 - Items come off your wishlist when you get them in a dungeon or raid. Turn this off with Remove items when you get them.
