@@ -50,9 +50,13 @@ local function readRoll(rollID, rollTime)
 	if not rollTime and C_Loot and C_Loot.GetLootRollDuration then
 		rollTime = C_Loot.GetLootRollDuration(rollID)
 	end
+	rollTime = rollTime or 60000
+	local left = GetLootRollTimeLeft and GetLootRollTimeLeft(rollID)
+	if type(left) ~= "number" or ns.IsSecret(left) or left <= 0 then left = rollTime end
 	return {
 		id = rollID,
-		rollTime = rollTime or 60000, -- milliseconds, like GetLootRollTimeLeft
+		rollTime = rollTime, -- milliseconds, like GetLootRollTimeLeft
+		endsAt = GetTime() + left / 1000, -- when the roll ends for everyone, not just you
 		texture = texture, name = name, count = count or 1, quality = quality,
 		bop = bindOnPickUp, canNeed = canNeed, canGreed = canGreed,
 		reasonNeed = reasonNeed, reasonGreed = reasonGreed,

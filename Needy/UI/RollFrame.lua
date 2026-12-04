@@ -13,7 +13,9 @@ local ANIM_SPEED = 0.6 -- Blizzard's need-roll animation, played a little faster
 local REVEAL_TIME = 3.4 * ANIM_SPEED -- when the number lands in that animation
 local WISH_PREFIX_WIDTH = 180 -- narrower status lines leave the word out; the glow says it
 local MINE_WAIT = 3 -- seconds a finished roll waits for your own number before showing the winner's
-local WAIT_LINGER = 45 -- seconds a closed bar waits for the result before giving up
+local WAIT_LINGER = 10 -- seconds past the roll's end a closed bar waits for the result before giving up
+local OUT_LINGER = 4 -- seconds a bar you can't win stays up waiting for the result
+local WARN_SECONDS = 10 -- the last stretch of a roll, when a bar you haven't rolled on flashes (warnBars)
 
 local anchor
 local bars = {} -- shown, in display order
@@ -569,6 +571,36 @@ local function myRoll(bar, drop)
 	return mine, number
 end
 
+-- Your choice: from the loot history once it has one, else the button you clicked.
+local function myChoice(bar)
+	local _, mine = ns.FindMe(bar.drop and bar.drop.rolls)
+	if mine and mine.choice ~= "none" then return mine.choice end
+	return bar.roll.myChoice
+end
+
+-- You can't win this one: you passed, or greeded when someone else needed.
+local function outOfIt(bar)
+	local choice = myChoice(bar)
+	if choice == "pass" then return true end
+	if choice ~= "greed" or not bar.drop then return false end
+	for name, r in pairs(bar.drop.rolls) do
+		if r.choice == "need" and not ns.IsMe(name, r) then return true end
+	end
+	return false
+end
+
+-- When a bar that's closed for you stops waiting for the result. Others can take until the roll's end,
+-- which is worth waiting for only if you could still win.
+local function waitUntil(bar)
+	if outOfIt(bar) then
+		bar.outAt = bar.outAt or GetTime()
+		return bar.outAt + OUT_LINGER
+	end
+	bar.closedAt = bar.closedAt or GetTime()
+	if not bar.drop and not bar.roll.isTest then return bar.closedAt + 6 end
+	return math.max(bar.closedAt + 6, (bar.roll.endsAt or 0) + WAIT_LINGER)
+end
+
 -- Play Blizzard's roll animation over the bar with your roll, labelled "You" (green if you won, red if
 -- not). Only for your own number: if you passed or didn't roll, there's no animation, just the result
 -- line, which always names the winner and their roll. Returns false if it didn't play.
@@ -591,9 +623,22 @@ local function playRollAnimation(bar, myNumber, mine)
 end
 
 -- The roll is over: the timer stays, empty, as on the game's own popup (whose panel has a slot for it).
+-- Flash a bar that's about to time out, or stop.
+local function setWarning(bar, on)
+	if (bar.warning or false) == on then return end
+	bar.warning = on
+	if on then
+		bar.warn = bar.warn or ns.BarFlash.Create(bar)
+		bar.warn:Warn()
+	elseif bar.warn then
+		bar.warn:Stop()
+	end
+end
+
 local function stopTimer(bar)
 	bar.counting = false
 	bar.timer:SetValue(0)
+	setWarning(bar, false)
 end
 
 local function showResult(bar)
@@ -608,8 +653,9 @@ local function showResult(bar)
 		return
 	end
 	-- The winner can be known a moment before your own number arrives: give it a few seconds.
+	-- Not if you were out of it, as a greed under someone's need never gets a number.
 	local mine, myNumber = myRoll(bar, drop)
-	local rolled = ns.IsRollChoice(mine and mine.choice or bar.roll.myChoice)
+	local rolled = ns.IsRollChoice(myChoice(bar)) and not outOfIt(bar)
 	if rolled and not myNumber and not drop.allPassed and not bar.gaveUpOnMine then
 		bar.awaitMineUntil = bar.awaitMineUntil or (GetTime() + MINE_WAIT)
 		bar.status:SetText(("|c%sRolling...|r"):format(W.GREY_HEX))
@@ -649,8 +695,8 @@ local function refreshBar(bar)
 	if not open then stopTimer(bar) end
 	fitText(bar, open)
 	rosterLine(bar)
-	if not open and not bar.fadeAt then
-		bar.fadeAt = GetTime() + ((bar.drop or bar.roll.isTest) and WAIT_LINGER or 6)
+	if not open then
+		bar.fadeAt = waitUntil(bar)
 	end
 end
 
@@ -662,6 +708,8 @@ function RollFrame.UpdateBar(bar)
 		local frac = roll.rollTime > 0 and left / roll.rollTime or 0
 		bar.timer:SetValue(left)
 		bar.timer:SetStatusBarColor(ns.Themes.TimerColor(frac))
+		setWarning(bar, ns.settings.warnBars and not roll.myChoice and not roll.closed
+			and left > 0 and left <= WARN_SECONDS * 1000)
 	end
 	if bar.awaitMineUntil and GetTime() >= bar.awaitMineUntil then
 		bar.gaveUpOnMine = true
@@ -675,7 +723,12 @@ function RollFrame.UpdateBar(bar)
 		if t >= bar.fadeAt + 0.6 then
 			RollFrame.Release(bar)
 		elseif t >= bar.fadeAt then
+			bar.fading = true
 			bar:SetAlpha(1 - (t - bar.fadeAt) / 0.6)
+		elseif bar.fading then
+			-- The result came in mid-fade, and pushed the fade back.
+			bar.fading = nil
+			bar:SetAlpha(1)
 		end
 	end
 end
@@ -692,9 +745,10 @@ function RollFrame.Release(bar)
 	stopAnimations(bar)
 	setWished(bar, false)
 	if bar.flash then bar.flash:Stop() end
+	setWarning(bar, false)
 	bar:Hide()
 	bar.roll, bar.drop, bar.fadeAt, bar.selfRoll, bar.resultShown = nil, nil, nil, nil, nil
-	bar.awaitMineUntil, bar.gaveUpOnMine, bar.wonShown = nil, nil, nil
+	bar.awaitMineUntil, bar.gaveUpOnMine, bar.wonShown, bar.outAt, bar.closedAt, bar.fading = nil, nil, nil, nil, nil, nil
 	table.insert(pool, bar)
 	layout()
 end
@@ -708,7 +762,7 @@ end
 local function onRollStart(roll)
 	local bar = table.remove(pool) or createBar()
 	bar.roll, bar.drop, bar.fadeAt, bar.selfRoll, bar.resultShown = roll, nil, nil, nil, nil
-	bar.awaitMineUntil, bar.gaveUpOnMine, bar.wonShown = nil, nil, nil
+	bar.awaitMineUntil, bar.gaveUpOnMine, bar.wonShown, bar.outAt, bar.closedAt, bar.fading = nil, nil, nil, nil, nil, nil
 	stopAnimations(bar)
 	restyle(bar)
 	bar:SetAlpha(1)
