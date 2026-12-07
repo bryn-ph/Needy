@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.8.0-beta
+
+- New Wishlist tab layout. Overlaps shows your items someone else wants, and People shows each person's list.
+- Search the wishlist by item, boss or person, and filter it by dungeon.
+- Sort by dungeon, most wanted or name. By dungeon splits the list into sections you can fold away.
+
 ## v0.7.0-beta
 
 - Roll bars you haven't rolled on flash red for their last 10 seconds. Turn this off with Flash bars about to time out.

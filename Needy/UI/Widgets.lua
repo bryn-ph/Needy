@@ -298,6 +298,168 @@ function Widgets.Segmented(parent, items, width, onSelect)
 	return holder
 end
 
+-- Inputs and menus (as in Jest) ------------------------------------------------------------------------
+
+-- Single-line text input. A plain EditBox rather than InputBoxTemplate, whose edit boxes ignore Backspace
+-- on WoW: Forever, drawn with the game's input-box border (InputBoxVisualTemplate: textures only).
+-- placeholder: grey text shown while it's empty.
+function Widgets.Input(parent, width, placeholder)
+	local box = CreateFrame("EditBox", nil, parent, "InputBoxVisualTemplate")
+	box:SetSize(width, 20)
+	box:SetFontObject(ChatFontNormal)
+	box:SetTextInsets(2, 18, 0, 0)
+	box:SetAutoFocus(false)
+	box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	box.placeholder = Widgets.Text(box, "GameFontDisable", "ARTWORK")
+	box.placeholder:SetPoint("LEFT", 2, 0)
+	box.placeholder:SetPoint("RIGHT", -18, 0)
+	box.placeholder:SetWordWrap(false)
+	box.placeholder:SetText(placeholder or "")
+	-- An x to empty it, once there's something in it.
+	box.clear = CreateFrame("Button", nil, box)
+	box.clear:SetSize(16, 16)
+	box.clear:SetPoint("RIGHT", -2, 0)
+	box.clear.text = Widgets.Text(box.clear, "GameFontNormal")
+	box.clear.text:SetPoint("CENTER")
+	box.clear.text:SetText("\195\151") -- U+00D7 multiplication sign
+	box.clear.text:SetTextColor(0.6, 0.6, 0.6)
+	box.clear:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1) end)
+	box.clear:SetScript("OnLeave", function(self) self.text:SetTextColor(0.6, 0.6, 0.6) end)
+	box.clear:SetScript("OnClick", function()
+		box:SetText("")
+		box:ClearFocus()
+	end)
+	box.clear:Hide()
+	box:HookScript("OnTextChanged", function(self)
+		local empty = (self:GetText() or "") == ""
+		self.placeholder:SetShown(empty)
+		self.clear:SetShown(not empty)
+	end)
+	return box
+end
+
+-- A button drawn like the game's dropdowns (WowStyle1DropdownTemplate's art). b.Text holds the shown
+-- value; the caller sets OnClick, usually to open a Widgets.ShowMenu list.
+function Widgets.Dropdown(parent, width)
+	local b = CreateFrame("Button", nil, parent)
+	b:SetSize(width, 25)
+	b.Background = b:CreateTexture(nil, "BACKGROUND")
+	b.Background:SetAtlas("common-dropdown-textholder")
+	b.Background:SetPoint("TOPLEFT", -8, 7)
+	b.Background:SetPoint("BOTTOMRIGHT", 8, -9)
+	b.Arrow = b:CreateTexture(nil, "ARTWORK")
+	b.Arrow:SetAtlas("common-dropdown-a-button", true)
+	b.Arrow:SetPoint("RIGHT", 1, -3)
+	b.Text = b:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+	b.Text:SetPoint("LEFT", 8, -1)
+	b.Text:SetPoint("RIGHT", b.Arrow, "LEFT", -2, 0)
+	b.Text:SetJustifyH("LEFT")
+	b.Text:SetWordWrap(false)
+	b:SetScript("OnEnter", function(self) self.Arrow:SetAtlas("common-dropdown-a-button-hover", true) end)
+	b:SetScript("OnLeave", function(self) self.Arrow:SetAtlas("common-dropdown-a-button", true) end)
+	b:SetScript("OnMouseDown", function(self) self.Arrow:SetAtlas("common-dropdown-a-button-pressedhover", true) end)
+	b:SetScript("OnMouseUp", function(self) self.Arrow:SetAtlas("common-dropdown-a-button-hover", true) end)
+	return b
+end
+
+-- Small pop-up menu under `anchor`. items = { { text, onClick, checked, disabled } or { separator = true },
+-- ... }; checked marks the current choice in gold. Closes on a pick, on Esc, or on a click anywhere else.
+local menu
+local MENU_ROW_H, MENU_SEP_H, MENU_MIN_W, MENU_MAX_W, MENU_PAD = 20, 9, 140, 300, 26
+
+local function createMenu()
+	menu = CreateFrame("Frame", "NeedyMenu", UIParent, "BackdropTemplate")
+	menu:SetFrameStrata("FULLSCREEN_DIALOG")
+	menu:SetBackdrop({
+		bgFile = "Interface\\Buttons\\WHITE8x8",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		edgeSize = 12,
+		insets = { left = 3, right = 3, top = 3, bottom = 3 },
+	})
+	menu:SetBackdropColor(0.05, 0.05, 0.07, 0.95)
+	menu:SetBackdropBorderColor(0.5, 0.5, 0.5, 1)
+	menu:EnableMouse(true)
+	menu:Hide()
+	menu.rows = {}
+	table.insert(UISpecialFrames, "NeedyMenu") -- Esc closes it
+	-- Close on a click outside it. A click on the button that opened it is left to that button, which
+	-- toggles: closing here first would make its click open it again.
+	menu:SetScript("OnEvent", function(self)
+		if self:IsMouseOver() then return end
+		if self.anchor and self.anchor:IsMouseOver() then return end
+		self:Hide()
+	end)
+	menu:SetScript("OnShow", function(self) pcall(self.RegisterEvent, self, "GLOBAL_MOUSE_DOWN") end)
+	menu:SetScript("OnHide", function(self) pcall(self.UnregisterEvent, self, "GLOBAL_MOUSE_DOWN") end)
+end
+
+local function menuRow(i)
+	local row = menu.rows[i]
+	if row then return row end
+	row = CreateFrame("Button", nil, menu)
+	row:SetHeight(MENU_ROW_H)
+	row.text = Widgets.Text(row, "GameFontHighlightSmall")
+	row.text:SetPoint("LEFT", 8, 0)
+	row.text:SetPoint("RIGHT", -8, 0)
+	row.text:SetWordWrap(false)
+	row.hover = row:CreateTexture(nil, "HIGHLIGHT")
+	row.hover:SetAllPoints()
+	row.hover:SetColorTexture(1, 0.82, 0, 0.18)
+	row.line = Widgets.Hairline(row)
+	row.line:SetPoint("LEFT", 6, 0)
+	row.line:SetPoint("RIGHT", -6, 0)
+	row:SetScript("OnClick", function(self)
+		menu:Hide()
+		if self.onClick then self.onClick() end
+	end)
+	menu.rows[i] = row
+	return row
+end
+
+function Widgets.ShowMenu(anchor, items)
+	if not menu then createMenu() end
+	local width, y = math.max(MENU_MIN_W, anchor:GetWidth() or 0), -5
+	for i, item in ipairs(items) do
+		local row = menuRow(i)
+		local height = item.separator and MENU_SEP_H or MENU_ROW_H
+		row:SetHeight(height)
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", 5, y)
+		row:SetPoint("RIGHT", -5, 0)
+		y = y - height
+		row.line:SetShown(item.separator == true)
+		row.text:SetText(item.separator and "" or item.text)
+		row.onClick = item.onClick
+		row:SetEnabled(not (item.disabled or item.separator))
+		if item.disabled then
+			row.text:SetTextColor(0.45, 0.45, 0.45)
+		elseif item.checked then
+			row.text:SetTextColor(1, 0.82, 0)
+		else
+			row.text:SetTextColor(1, 1, 1)
+		end
+		width = math.max(width, Widgets.StringWidth(row.text) + MENU_PAD)
+		row:Show()
+	end
+	for i = #items + 1, #menu.rows do menu.rows[i]:Hide() end
+	menu:SetSize(math.min(MENU_MAX_W, width), -y + 5)
+	menu:ClearAllPoints()
+	menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+	menu.anchor = anchor
+	menu.items = items -- for the tests
+	menu:Show()
+	menu:Raise()
+end
+
+function Widgets.CloseMenu()
+	if menu then menu:Hide() end
+end
+
+function Widgets.Menu()
+	return menu
+end
+
 -- Windows ---------------------------------------------------------------------------------------------
 
 local function child(frame, key)

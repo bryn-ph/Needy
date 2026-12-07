@@ -7,7 +7,7 @@ ns.SettingsWindow = SettingsWindow
 
 local W = ns.Widgets
 
-local WIDTH, HEIGHT = 600, 540
+local WIDTH, HEIGHT = 600, 580
 local PAD = 18
 local PAGE_WIDTH = WIDTH - PAD * 2 - 16
 
@@ -73,6 +73,16 @@ local function newPage(key, title, blurb)
 	function page:Check(label, tip, key, after)
 		local get, set = setting(key, after)
 		return self:Add(W.Check(self, label, tip, get, set), 26, 2)
+	end
+	-- Two checks side by side; each def is { label, key, after }.
+	function page:CheckPair(left, right)
+		local get, set = setting(left[2], left[3])
+		local a = self:Add(W.Check(self, left[1], nil, get, set), 26, 2)
+		get, set = setting(right[2], right[3])
+		local b = W.Check(self, right[1], nil, get, set)
+		b:SetPoint("TOPLEFT", PAGE_WIDTH / 2, self.y + 28)
+		table.insert(self.controls, b)
+		return a, b
 	end
 	function page:Slider(label, key, minV, maxV, step, fmt)
 		local get, set = setting(key)
@@ -156,14 +166,12 @@ local function buildPages()
 
 	-- Wishlist -----------------------------------------------------------------
 	p = newPage("wishlist", "Wishlist")
-	p:Check("Wishlist sound", nil, "wishlistSound")
-	p:Check("Remove items when you get them", nil, "removeOnLoot")
-	p:Check("Share my wishlist", nil, "shareWishlist",
-		function() ns.Sharing.SettingChanged() end)
-	p:Check("Count others' wants in DungeonJournal", nil, "journalBadges",
-		function() ns.DungeonJournal.Refresh() end)
-	local tracked = p:Header("Your wishlist")
-	p:Fill(ns.WishlistPanel.Create(p, PAGE_WIDTH, tracked))
+	p:CheckPair({ "Wishlist sound", "wishlistSound" }, { "Share my wishlist", "shareWishlist",
+		function() ns.Sharing.SettingChanged() end })
+	p:CheckPair({ "Remove items when you get them", "removeOnLoot" }, { "Count others' wants in DungeonJournal",
+		"journalBadges", function() ns.DungeonJournal.Refresh() end })
+	p.y = p.y - 8
+	p:Fill(ns.WishlistPanel.Create(p, PAGE_WIDTH))
 
 	-- End of run ---------------------------------------------------------------
 	p = newPage("awards", "End of Run")
