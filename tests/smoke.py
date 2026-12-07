@@ -72,6 +72,9 @@ function Obj:GetNormalTexture() return newObj("Texture") end
 function Obj:SetEnabled(v) self.__enabled = v end
 function Obj:IsEnabled() return self.__enabled ~= false end
 function Obj:GetHeight() return 0 end
+function Obj:SetSize(w, h) self.__width, self.__height = w, h end
+function Obj:SetWidth(w) self.__width = w end
+function Obj:SetHeight(h) self.__height = h end
 function Obj:GetFrameLevel() return 1 end
 function Obj:GetEffectiveScale() return 1 end
 function Obj:GetScale() return 1 end
@@ -241,10 +244,24 @@ run = lua.eval("""function(ns)
   local last = ns.Tracker.lastTest
   assert(last and #last.drops == 12, "simulated run has 12 drops")
   local awards = ns.Titles.Compute(last)
-  local keys = {}
-  for _, a in ipairs(awards) do keys[a.key] = a end
-  assert(keys.hoarder or keys.golden, "the hoarder gets Loot Hoarder or Golden Hands")
-  assert(keys.saint, "The Saint awarded")
+  -- The run is random (and Lua versions differ), so just check the standouts each get something.
+  do
+    local st = ns.Titles.Stats(last)
+    local awarded = {}
+    for _, a in ipairs(awards) do
+      for _, pl in ipairs(a.players) do awarded[pl.name] = true end
+    end
+    local function topAwarded(field)
+      local best = -1
+      for _, s in pairs(st) do best = math.max(best, s[field]) end
+      for name, s in pairs(st) do
+        if s[field] == best and awarded[name] then return true end
+      end
+      return false
+    end
+    assert(topAwarded("needs"), "the hoarder gets an award")
+    assert(topAwarded("passes"), "so does the saint")
+  end
   SlashCmdList.NEEDY("summary")
   -- Awards and Stats tabs of the Run Report.
   local report = _G.NeedySummary
@@ -253,8 +270,19 @@ run = lua.eval("""function(ns)
   assert(report.statsPage:IsShown() and not report.awardsPage:IsShown(), "Stats tab shows the stats")
   assert(report.statsPage.tiles.items.value:GetText() == "12", "stats count the run's 12 items")
   assert(#report.statsPage.rows >= 6, "a line for each of the six players")
+  local statsHeight = report.__height
   _G.NeedySummaryTab1:Click()
   assert(report.awardsPage:IsShown() and not report.statsPage:IsShown(), "Awards tab switches back")
+  local cardsShown = 0
+  for _, f in ipairs(__frames) do
+    if f.players and f.iconFrame and f:IsShown() then cardsShown = cardsShown + 1 end
+  end
+  assert(cardsShown == #ns.Titles.Compute(last), "a card per award")
+  assert(report.__width <= 440 and report.__height <= 470, "the report is small")
+  local quiet = { startTime = time(), endTime = time(), instanceName = "Quiet", drops = {} }
+  ns.SummaryWindow.Show(quiet)
+  assert(report.awardsPage.empty:IsShown() and report.__height < statsHeight, "and shrinks to fit")
+  ns.SummaryWindow.Show(last)
   SlashCmdList.NEEDY("history")
   SlashCmdList.NEEDY("options")
   assert(_G.NeedySettings:IsShown(), "settings window opens")
@@ -326,9 +354,9 @@ run = lua.eval("""function(ns)
     for c, cell in ipairs(page.rows[i].cells) do t[c] = cell:GetText() end
     return table.concat(t, ",")
   end
-  assert(cells(1) == "2,+1.0,2,1,0,0,86,99,70", "A's line: " .. cells(1))
-  assert(cells(2) == "1,-1.0,3,0,0,0,47,80,1", "B's line: " .. cells(2))
-  assert(cells(3) == "0,-,0,0,3,0,-,-,-", "C's line: " .. cells(3))
+  assert(cells(1) == "2,+1.0,2,1,0,0", "A's line: " .. cells(1))
+  assert(cells(2) == "1,-1.0,3,0,0,0", "B's line: " .. cells(2))
+  assert(cells(3) == "0,-,0,0,3,0", "C's line: " .. cells(3))
   for i = 4, #page.rows do assert(not page.rows[i]:IsShown(), "leftover lines are hidden") end
   assert(page.note:GetText():find("1 unfinished roll"), "unfinished roll noted")
   hand.drops[4].allPassed = true
@@ -337,9 +365,18 @@ run = lua.eval("""function(ns)
   assert(page.note:GetText() == "", "note clears when the roll finishes")
   hand.drops[4].allPassed = nil
 
-  -- A short run: B's roll of 1 is the only thing that stands out (B also needed most, but gets one title).
+  -- A short run still gives each of A, B and C something: B's roll of 1 beats B needing everything, A
+  -- takes the needing (or high rolls) instead, and C's passing earns theirs.
   local small = ns.Titles.Compute(hand)
-  assert(#small == 1 and small[1].key == "critfail" and small[1].players[1].name == "B", "small run: just Critical Fail")
+  local got = {}
+  for _, a in ipairs(small) do
+    for _, pl in ipairs(a.players) do
+      assert(not got[pl.name], "one title each")
+      got[pl.name] = a.key
+    end
+  end
+  assert(#small == 3 and got.B == "critfail" and (got.A == "hoarder" or got.A == "highroller") and got.C == "saint",
+    "small run: Critical Fail, High Roller, The Saint: " .. tostring(#small) .. " " .. tostring(got.A) .. " " .. tostring(got.B) .. " " .. tostring(got.C))
 
   -- A longer run with clear standouts: A needs and wins everything, B rolls low and wins nothing,
   -- C passes on everything, D lets most rolls time out.
@@ -362,16 +399,53 @@ run = lua.eval("""function(ns)
   assert(aw.saint and aw.saint.players[1].name == "C", "C is The Saint")
   assert(aw.asleep and aw.asleep.players[1].name == "D", "D is Asleep at the Wheel")
 
-  -- A tie for the lead earns nothing.
+  -- A tie for the lead shares the title.
   local tie = { drops = {} }
   for i = 1, 4 do
     tie.drops[i] = { key = "t" .. i, winner = (i % 2 == 0) and "A" or "B", rolls = {
       A = { choice = "need", roll = 50 + i }, B = { choice = "need", roll = 40 + i },
     } }
   end
+  local shared
   for _, a in ipairs(ns.Titles.Compute(tie)) do
-    assert(a.key ~= "hoarder", "tied needs give no Loot Hoarder")
+    if a.key == "hoarder" then shared = a end
   end
+  assert(shared and #shared.players == 2, "tied needs share Loot Hoarder")
+
+  -- Each player keeps to one title: A rolled 100 and needed everything, B passed the most.
+  local next = { drops = {} }
+  for i = 1, 4 do
+    next.drops[i] = { key = "n" .. i, winner = "A", rolls = {
+      A = { choice = "need", roll = 101 - i }, B = { choice = "pass" }, C = { choice = i <= 3 and "pass" or "greed", roll = 5 },
+    } }
+  end
+  local byKey = {}
+  for _, a in ipairs(ns.Titles.Compute(next)) do byKey[a.key] = a.players[1].name end
+  assert(byKey.saint == "B", "B passed most: The Saint")
+  assert(byKey.natural100 == "A" or byKey.hoarder == "A", "A has a title of their own")
+
+  -- Greeding everything earns Greedy Goblin; winning far more than the odds say earns Lucky Charm.
+  local greedy = { drops = {} }
+  for i = 1, 4 do
+    local open = i == 4 -- nobody needed this one, so the greed won
+    greedy.drops[i] = { key = "g" .. i, winner = open and "G" or "A", rolls = {
+      A = { choice = open and "pass" or "need", roll = not open and 60 or nil },
+      B = { choice = open and "pass" or "need", roll = not open and 30 or nil },
+      G = { choice = "greed", roll = 50 },
+    } }
+  end
+  byKey = {}
+  for _, a in ipairs(ns.Titles.Compute(greedy)) do byKey[a.key] = a.players[1].name end
+  assert(byKey.goblin == "G", "Greedy Goblin")
+  local lucky = { drops = {} }
+  for i = 1, 4 do
+    lucky.drops[i] = { key = "l" .. i, winner = "A", rolls = {
+      A = { choice = "need", roll = 60 }, B = { choice = "need", roll = 40 + i }, C = { choice = "need", roll = 20 + i },
+    } }
+  end
+  byKey = {}
+  for _, a in ipairs(ns.Titles.Compute(lucky)) do byKey[a.key] = a.players[1].name end
+  assert(byKey.lucky == "A", "Lucky Charm")
   -- Luck: off-spec and greed have no chance against a main-spec need.
   local spec = { drops = { { key = "s", winner = "M", rolls = {
     M = { choice = "need", roll = 5 }, N = { choice = "need", roll = 4 },

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.0-beta
+
+- Awards are easier to get, and players tied for one share it. A typical run now shows two to four.
+- New awards: Greedy Goblin, Lucky Charm, Cursed, High Roller, Rock Bottom and Perfectly Average.
+- The Run Report is smaller and sizes itself to fit. Your own award is highlighted.
+- The Stats table is narrower. Hover a player for their average, highest and lowest roll.
+
 ## v0.8.0-beta
 
 - New Wishlist tab layout. Overlaps shows your items someone else wants, and People shows each person's list.
