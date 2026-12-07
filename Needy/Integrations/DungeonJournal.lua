@@ -161,15 +161,15 @@ local function localDungeon(name)
 	return name
 end
 
-local function addSource(item, dungeon, boss)
+local function addSource(item, dungeon, boss, bossIndex)
 	local id = tonumber(item[1])
 	if not id or id <= 0 then return end
 	local s = sources[id]
 	-- An item's boss counts for more than the Recipes & Patterns page that lists it again.
 	local recipePage = boss.recipeTab and true or false
 	if not s or (s.recipePage and not recipePage) then
-		s = { dungeon = dungeon, boss = boss.name, recipePage = recipePage, quality = tonumber(item[4]), seen = {}, count = 0,
-			name = type(item[2]) == "string" and item[2] or nil }
+		s = { dungeon = dungeon, boss = boss.name, bossIndex = bossIndex, recipePage = recipePage,
+			quality = tonumber(item[4]), seen = {}, count = 0, name = type(item[2]) == "string" and item[2] or nil }
 		sources[id] = s
 	elseif recipePage ~= s.recipePage then
 		return
@@ -183,30 +183,41 @@ end
 
 local function addDungeon(name, data)
 	if type(name) ~= "string" or type(data) ~= "table" or type(data.bosses) ~= "table" then return end
-	for _, boss in ipairs(data.bosses) do
+	for i, boss in ipairs(data.bosses) do
 		if type(boss) == "table" and type(boss.name) == "string" and type(boss.loot) == "table" then
 			for _, item in ipairs(boss.loot) do
 				if type(item) == "table" then
-					addSource(item, name, boss)
-					if type(item.makes) == "table" then addSource(item.makes, name, boss) end
+					addSource(item, name, boss, i)
+					if type(item.makes) == "table" then addSource(item.makes, name, boss, i) end
 				end
 			end
 		end
 	end
 end
 
+local dungeonOrder -- dungeon -> its place in DungeonJournal's list
+
 local function buildSources()
-	sources = {}
+	sources, dungeonOrder = {}, {}
 	local db = hooked.DB
 	if type(db) ~= "table" then return end
-	local done = {}
 	-- Its own order first, so the source named for an item is the same every time.
+	local n = 0
 	for _, name in ipairs(type(hooked.ORDER) == "table" and hooked.ORDER or {}) do
-		done[name] = true
-		addDungeon(name, db[name])
+		if not dungeonOrder[name] then
+			n = n + 1
+			dungeonOrder[name] = n
+			addDungeon(name, db[name])
+		end
 	end
-	for name, data in pairs(db) do
-		if not done[name] then addDungeon(name, data) end
+	local rest = {}
+	for name in pairs(db) do
+		if not dungeonOrder[name] then table.insert(rest, name) end
+	end
+	table.sort(rest)
+	for i, name in ipairs(rest) do
+		dungeonOrder[name] = 1000 + i
+		addDungeon(name, db[name])
 	end
 end
 
@@ -214,15 +225,18 @@ function DungeonJournal.IsHooked()
 	return hooked ~= nil
 end
 
--- Where an item drops, as { text, quality, name }; nil if DungeonJournal can't say.
+-- Where an item drops, as { text = "Dungeon - Boss", dungeon, boss (with "+N more" if it drops elsewhere
+-- too), order (the dungeon's place in DungeonJournal), bossIndex, quality, name }; nil if it can't say.
 function DungeonJournal.Source(id)
 	if not hooked then return nil end
 	if not sources then buildSources() end
 	local s = sources[id]
 	if not s then return nil end
-	local text = ("%s - %s"):format(localDungeon(s.dungeon), s.boss)
-	if s.count > 1 then text = ("%s (+%d more)"):format(text, s.count - 1) end
-	return { text = text, quality = s.quality, name = s.name }
+	local boss = s.boss
+	if s.count > 1 then boss = ("%s (+%d more)"):format(boss, s.count - 1) end
+	local dungeon = localDungeon(s.dungeon)
+	return { text = ("%s - %s"):format(dungeon, boss), dungeon = dungeon, boss = boss,
+		order = dungeonOrder[s.dungeon] or 999, bossIndex = s.bossIndex or 0, quality = s.quality, name = s.name }
 end
 
 -- Group members and guildmates (with Needy) who have the hovered loot row's item on their wishlist.

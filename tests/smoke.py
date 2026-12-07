@@ -446,7 +446,12 @@ run = lua.eval("""function(ns)
     if f.remove and f.itemID == 4242 then listed = f end
   end
   assert(listed and listed:IsShown(), "the tab lists the tracked item")
-  assert(listed.where:GetText() == "Deep Cave - Big Troll", "with its boss: " .. tostring(listed.where:GetText()))
+  assert(listed.where:GetText() == "Big Troll", "with its boss: " .. tostring(listed.where:GetText()))
+  local deepCave
+  for _, s in ipairs(ns.WishlistPanel.panel.sections) do
+    if s:IsShown() and s.key == "Deep Cave" then deepCave = s end
+  end
+  assert(deepCave and deepCave.count:GetText() == 1, "under its dungeon")
 
   -- History tags the drops that are on the list, and only those.
   local past = { startTime = time(), endTime = time(), drops = {
@@ -944,10 +949,19 @@ run = lua.eval("""function(ns)
   for _ in pairs(ns.db.shared) do nowSaved = nowSaved + 1 end
   assert(nowSaved == saved, "pretend lists aren't saved")
 
-  -- The Wishlist tab: Mine shows who else wants each item, tinting contested ones; Everyone's lists what
-  -- others want, contested ones of yours first, and adds to your list from there.
+  -- The Wishlist tab: Mine shows who else wants each item, tinting contested ones; Overlaps is just your
+  -- items others want, your group's first; Everyone lists what others want, most wanted first, and adds to
+  -- your list from there.
   ns.SettingsWindow.Show("wishlist")
   local panel = ns.WishlistPanel.panel
+  local function tab(i) panel.tabs.Tabs[i].__scripts.OnClick(panel.tabs.Tabs[i]) end
+  local function visible(pool)
+    local out = {}
+    for _, r in ipairs(pool) do if r:IsShown() then out[#out + 1] = r end end
+    local function y(r) local pt = r.__points[#r.__points]; return pt[3] end
+    table.sort(out, function(a, b) return y(a) > y(b) end)
+    return out
+  end
   assert(panel.view == "mine", "the tab opens on your own list")
   local contestedRow
   for _, r in ipairs(panel.rows) do
@@ -955,21 +969,109 @@ run = lua.eval("""function(ns)
   end
   assert(contestedRow and contestedRow.wanters:GetText():find("Group:") and contestedRow.__edge[2] == ns.Widgets.CONTESTED[2],
     "a contested item says who and goes orange")
-  panel.tabs.Tabs[2].__scripts.OnClick(panel.tabs.Tabs[2])
-  assert(panel.view == "everyone", "switches to Everyone's")
-  local shownRows = 0
-  for _, r in ipairs(panel.rows) do if r:IsShown() then shownRows = shownRows + 1 end end
-  assert(shownRows == #S.Wanted() and shownRows > 0, "one row per item anyone wants")
-  local top = panel.rows[1]
-  assert(ns.Wishlist.Has(top.itemID) and ns.Widgets.Overlap(top.who) == "contested", "contested items of yours come first")
+  tab(2)
+  assert(panel.view == "overlaps", "switches to Overlaps")
+  local ov = visible(panel.rows)
+  assert(#ov > 0 and #ov[1].who.group > 0, "overlaps: your group's first")
+  for _, r in ipairs(ov) do assert(ns.Wishlist.Has(r.itemID) and r.who.count > 0, "only your items others want") end
+  tab(3)
+  assert(panel.view == "everyone", "switches to Everyone")
+  local rows = visible(panel.rows)
+  assert(#rows == #S.Wanted() and #rows > 0, "one row per item anyone wants")
+  for i = 2, #rows do
+    assert(#rows[i - 1].who.group >= #rows[i].who.group, "most wanted in your group first")
+  end
   local other
-  for i = 1, shownRows do
-    if not ns.Wishlist.Has(panel.rows[i].itemID) then other = panel.rows[i]; break end
+  for _, r in ipairs(rows) do
+    if not ns.Wishlist.Has(r.itemID) then other = r; break end
   end
   local otherID = other.itemID
   other.toggle.__scripts.OnClick(other.toggle)
   assert(ns.Wishlist.Has(otherID), "the heart adds an item to your list")
   ns.Wishlist.Toggle(otherID)
+
+  -- People: each list, your group first, with how many of yours; a click narrows Everyone to that person.
+  local hadHat = ns.Wishlist.Has(4242)
+  if not hadHat then ns.Wishlist.Toggle(4242, "Shiny Hat") end
+  -- Group only, so the guildmates from earlier stay out of the counts.
+  ns.settings.wantsFrom = "group"
+  S.SetFakes({
+    { name = "Ana Bell", class = "MAGE", where = "group", items = { 4242, 9301 } },
+    { name = "Bo Crane", class = "WARRIOR", where = "group", items = { 9301, 9302, 9303 } },
+  })
+  tab(4)
+  local folks = visible(panel.people)
+  assert(#folks == 2 and folks[1].person == "Ana Bell" and folks[2].person == "Bo Crane", "people, most of yours first")
+  assert(folks[1].tag:IsShown() and folks[1].tag.text:GetText() == "1 of yours", "with how many of yours they want")
+  assert(not folks[2].tag:IsShown() and folks[2].info:GetText():find("3 items"), "and how many they want")
+  assert(not panel.sortMenu:IsShown(), "no sort for people")
+  folks[2].__scripts.OnClick(folks[2])
+  assert(panel.view == "everyone" and panel.person == "Bo Crane", "a click shows their list")
+  assert(panel.chip:IsShown() and not panel.searchBox:IsShown() and panel.chip.text:GetText():find("Bo Crane"),
+    "named where the search was")
+  assert(#visible(panel.rows) == 3, "just their items")
+  panel.chip.__scripts.OnClick(panel.chip)
+  assert(panel.person == nil and panel.searchBox:IsShown() and #visible(panel.rows) == 4, "the x goes back to everyone")
+
+  -- Search: item, boss or person.
+  local function search(text)
+    panel.searchBox:SetText(text)
+    panel.searchBox.__scripts.OnTextChanged(panel.searchBox)
+  end
+  search("shiny")
+  rows = visible(panel.rows)
+  assert(#rows == 1 and rows[1].itemID == 4242, "search finds an item by name")
+  search("Troll")
+  assert(#visible(panel.rows) == 1, "or by boss")
+  search("ana")
+  assert(#visible(panel.rows) == 2, "or by who wants it")
+  search("zzz")
+  assert(#visible(panel.rows) == 0 and panel.empty:IsShown() and panel.empty:GetText() == "Nothing matches."
+    and panel.clear:IsShown(), "nothing found: says so, with a way out")
+  panel.clear.__scripts.OnClick(panel.clear)
+  assert(panel.search == "" and #visible(panel.rows) == 4 and not panel.clear:IsShown(), "clear filters")
+
+  -- The dungeon filter lists where this view's items drop, with counts.
+  local function pick(button, text)
+    button.__scripts.OnClick(button)
+    local menu = ns.Widgets.Menu()
+    assert(menu:IsShown(), "the dropdown opens")
+    for i, item in ipairs(menu.items) do
+      if item.text and item.text:find(text, 1, true) == 1 then
+        menu.rows[i].__scripts.OnClick(menu.rows[i])
+        return
+      end
+    end
+    error("no menu entry " .. text)
+  end
+  pick(panel.dungeonMenu, "Deep Cave")
+  assert(panel.dungeon == "Deep Cave" and #visible(panel.rows) == 1 and panel.dungeonMenu.Text:GetText() == "Deep Cave",
+    "pick a dungeon: only what drops there")
+  assert(not ns.Widgets.Menu():IsShown(), "the menu closes")
+  pick(panel.dungeonMenu, "Other")
+  assert(#visible(panel.rows) == 3, "Other: what DungeonJournal doesn't list")
+  tab(4)
+  folks = visible(panel.people)
+  assert(#folks == 2 and folks[2].person == "Ana Bell" and not folks[2].tag:IsShown()
+    and folks[2].info:GetText():find("1 item$"), "people count only what's in the dungeon picked")
+  tab(3)
+  pick(panel.dungeonMenu, "All dungeons")
+  assert(panel.dungeon == nil and #visible(panel.rows) == 4, "and back to all")
+
+  -- Sorted by dungeon: a section per dungeon, each folding away on a click.
+  pick(panel.sortMenu, "By dungeon")
+  local sections = visible(panel.sections)
+  assert(#sections == 2 and sections[1].key == "Deep Cave" and sections[2].key == "Other"
+    and sections[2].count:GetText() == 3, "a section per dungeon, in DungeonJournal's order")
+  sections[2].__scripts.OnClick(sections[2])
+  assert(#visible(panel.rows) == 1 and visible(panel.sections)[2]:IsShown(), "a click folds it away")
+  sections[2].__scripts.OnClick(sections[2])
+  assert(#visible(panel.rows) == 4, "and again opens it")
+  pick(panel.sortMenu, "Most wanted")
+  assert(#visible(panel.sections) == 0, "other sorts have no sections")
+  if not hadHat then ns.Wishlist.Toggle(4242) end
+  ns.settings.wantsFrom = "guild"
+  S.ScopeChanged()
   SlashCmdList.NEEDY("test share")
   assert(not S.HasFakes(), "test share again takes them away")
   local ticked

@@ -297,14 +297,16 @@ local function withGuild()
 	return ns.settings.wantsFrom ~= "group"
 end
 
--- itemID -> { group = { { name, class }, ... }, guild = { ... }, count }, names sorted. Group members are
--- whoever's in your group now; guildmates are anyone whose list came over your current guild's channel
--- and who isn't in your group. Guildmates count only when the Wishlist tab's "From" says so.
+-- items: itemID -> { group = { { name, class }, ... }, guild = { ... }, count }, names sorted.
+-- people: { { name, class, where, items = { [id] = true }, count }, ... } for everyone with something listed.
+-- Group members are whoever's in your group now; guildmates are anyone whose list came over your current
+-- guild's channel and who isn't in your group. Guildmates count only when wantsFrom says so.
 local function buildIndex()
-	local out = {}
+	local out, folks = {}, {}
 	local members, guild, guildToo = groupMembers(), myGuild(), withGuild()
 	local function add(name, class, items, where)
 		if where == "guild" and not guildToo then return end
+		local person = { name = name, class = class, where = where, items = items, count = 0 }
 		for id in pairs(items) do
 			local e = out[id]
 			if not e then
@@ -313,7 +315,9 @@ local function buildIndex()
 			end
 			table.insert(e[where], { name = name, class = class })
 			e.count = e.count + 1
+			person.count = person.count + 1
 		end
+		if person.count > 0 then table.insert(folks, person) end
 	end
 	for name, person in pairs(people) do
 		local where = members[name] and "group" or (guild and person.guild == guild and "guild") or nil
@@ -325,7 +329,8 @@ local function buildIndex()
 		table.sort(e.group, byName)
 		table.sort(e.guild, byName)
 	end
-	return out
+	table.sort(folks, byName)
+	return { items = out, people = folks }
 end
 
 local function currentIndex()
@@ -335,16 +340,22 @@ end
 
 -- Who else wants an item: { group = { { name, class }, ... }, guild = { ... }, count }. Don't change it.
 function Sharing.WhoWants(itemID)
-	return itemID and currentIndex()[itemID] or NOBODY
+	return itemID and currentIndex().items[itemID] or NOBODY
 end
 
 -- Everything anyone else wants, as { { id, group, guild, count }, ... } in no particular order.
 function Sharing.Wanted()
 	local list = {}
-	for id, e in pairs(currentIndex()) do
+	for id, e in pairs(currentIndex().items) do
 		table.insert(list, { id = id, group = e.group, guild = e.guild, count = e.count })
 	end
 	return list
+end
+
+-- Everyone with a list that counts: { { name, class, where = "group" | "guild", items = { [id] = true },
+-- count }, ... } by name. Don't change it.
+function Sharing.People()
+	return currentIndex().people
 end
 
 -- Who counts changed (the "From" setting): everything that shows it redraws.
