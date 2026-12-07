@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.8.0-beta
 
 - New Wishlist tab layout. Overlaps shows your items someone else wants, and People shows each person's list.
 - Search the wishlist by item, boss or person, and filter it by dungeon.
