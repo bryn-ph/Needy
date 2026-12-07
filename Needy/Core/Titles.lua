@@ -1,35 +1,49 @@
 -- End-of-run awards and stats. Pure data and maths over a session, no UI, so it's easy to tweak and to test
 -- offline.
 --
--- Awards are meant to land, not to hand everyone a participation trophy:
---   * a "most" award needs a clear winner whose count clears a minimum, leads the next player by at least
---     `lead` (1 if unset, so ties never count) and, where set, is a big enough share of the items they saw
---     (share) or of the whole run (runShare);
+-- Awards should turn up in most runs without handing everyone a participation trophy:
+--   * a "most" award goes to whoever has the most of something (`most`, a stats field, or `stat`, worked
+--     out from them), if it clears `min` and, where set, is a big enough share of the items they saw (share)
+--     or of the whole run (runShare). Players tied for it share it;
 --   * an "exact" award is a rare moment (a roll of 100 or of 1) and can be shared. It only counts in runs
 --     with at most maxRolls rolls: across a whole raid somebody nearly always rolls a 100;
 --   * each player gets at most one award, their most impressive, and a run shows at most MAX_AWARDS.
--- A quiet run can end with no awards at all.
+-- Tuned so a typical five-player dungeon run shows two to four.
 local _, ns = ...
 
 local Titles = {}
 ns.Titles = Titles
 
-local MAX_AWARDS = 5
-local EXACT_SCORE = 1.5 -- how a rare roll ranks against "most" awards (which score count / minimum)
+local MAX_AWARDS = 6
+local EXACT_SCORE = 2 -- how a rare roll ranks against "most" awards (which score value / min)
 
 local function icon(name)
 	return "Interface\\Icons\\" .. name
 end
 
+local function average(s)
+	return s.rollCount > 0 and s.rollSum / s.rollCount or nil
+end
+
+-- Wins against even odds (see countLuck), for players who had a chance at something.
+local function luck(s)
+	if s.contests == 0 then return nil end
+	return s.contestWins - s.expected
+end
+
+local function oddsText(s)
+	return ("Won %d, when the odds said %.1f"):format(s.contestWins, s.expected)
+end
+
 Titles.List = {
 	{
 		key = "hoarder", title = "Loot Hoarder", icon = icon("INV_Misc_Bag_08"),
-		most = "needs", min = 3, share = 0.5, lead = 2,
+		most = "needs", min = 3, share = 0.5,
 		text = function(v, s) return ("Needed %d of %d items"):format(v, s.drops) end,
 	},
 	{
 		key = "golden", title = "Golden Hands", icon = icon("INV_Misc_Coin_02"),
-		most = "wins", min = 3, runShare = 0.25, lead = 2,
+		most = "wins", min = 3, runShare = 0.25,
 		text = function(v) return ("Walked away with %d items"):format(v) end,
 	},
 	{
@@ -39,18 +53,48 @@ Titles.List = {
 	},
 	{
 		key = "saint", title = "The Saint", icon = icon("Spell_Holy_HolyBolt"),
-		most = "passes", min = 4, share = 0.65,
+		most = "passes", min = 3, share = 0.55,
 		text = function(v, s) return ("Passed on %d of %d items"):format(v, s.drops) end,
 	},
 	{
+		key = "goblin", title = "Greedy Goblin", icon = icon("INV_Misc_Coin_01"),
+		most = "greeds", min = 4, share = 0.65,
+		text = function(v, s) return ("Greeded %d of %d items"):format(v, s.drops) end,
+	},
+	{
 		key = "bridesmaid", title = "Always the Bridesmaid", icon = icon("INV_Misc_Flower_02"),
-		most = "seconds", min = 3, lead = 2,
+		most = "seconds", min = 3,
 		text = function(v) return ("Came second %d times"):format(v) end,
 	},
 	{
 		key = "asleep", title = "Asleep at the Wheel", icon = icon("Spell_Nature_Sleep"),
-		most = "noRolls", min = 3, share = 0.33,
+		most = "noRolls", min = 2, share = 0.25,
 		text = function(v, s) return ("Let %d of %d rolls time out"):format(v, s.drops) end,
+	},
+	{
+		key = "lucky", title = "Lucky Charm", icon = icon("INV_Jewelry_Talisman_07"),
+		stat = luck, min = 1.5,
+		text = function(_, s) return oddsText(s) end,
+	},
+	{
+		key = "cursed", title = "Cursed", icon = icon("Spell_Shadow_CurseOfSargeras"),
+		stat = function(s) local l = luck(s); return l and -l end, min = 1.5,
+		text = function(_, s) return oddsText(s) end,
+	},
+	{
+		key = "highroller", title = "High Roller", icon = icon("Spell_Holy_PowerInfusion"),
+		stat = function(s) return s.rollCount >= 3 and average(s) or nil end, min = 72,
+		text = function(_, s) return ("Averaged %d over %d rolls"):format(math.floor(average(s) + 0.5), s.rollCount) end,
+	},
+	{
+		key = "rockbottom", title = "Rock Bottom", icon = icon("INV_Misc_Bone_HumanSkull_01"),
+		stat = function(s) return s.rollCount >= 3 and 100 - average(s) or nil end, min = 72,
+		text = function(_, s) return ("Averaged %d over %d rolls"):format(math.floor(average(s) + 0.5), s.rollCount) end,
+	},
+	{
+		key = "average", title = "Perfectly Average", icon = icon("INV_Misc_Note_01"),
+		stat = function(s) return s.rollCount >= 5 and 50 - math.abs(average(s) - 50) or nil end, min = 49,
+		text = function(_, s) return ("Averaged %d over %d rolls"):format(math.floor(average(s) + 0.5), s.rollCount) end,
 	},
 	{
 		key = "natural100", title = "Natural 100", icon = icon("INV_Misc_Dice_01"),
@@ -98,8 +142,7 @@ end
 
 -- Items won above (+) or below (-) what even odds would give, or nil for someone who was never in with a chance.
 function Titles.Luck(s)
-	if s.contests == 0 then return nil end
-	return s.contestWins - s.expected
+	return luck(s)
 end
 
 function Titles.IsResolved(drop)
@@ -192,48 +235,44 @@ function Titles.Totals(session)
 	return t, stats
 end
 
--- Who (if anyone) earns `def`, and how strongly. Returns names, value, score.
+-- Everyone who qualifies for `def`, best first, as { { name, value }, ... }, and how impressive the best is.
 local function candidates(def, stats, resolved)
+	local out = {}
 	if def.exact then
 		local rolls = 0
 		for _, s in pairs(stats) do rolls = rolls + s.rollCount end
-		if def.maxRolls and rolls > def.maxRolls then return {}, nil, 0 end
-		local names = {}
+		if def.maxRolls and rolls > def.maxRolls then return out, 0 end
 		for name, s in pairs(stats) do
-			if s[def.exact] == def.equals then table.insert(names, name) end
+			if s[def.exact] == def.equals then table.insert(out, { name = name, value = def.equals }) end
 		end
-		return names, def.equals, EXACT_SCORE
+		return out, EXACT_SCORE
 	end
-
-	local best, bestName, runnerUp = nil, nil, nil
 	for name, s in pairs(stats) do
-		local v = s[def.most] or 0
-		if best == nil or v > best then
-			runnerUp = best
-			best, bestName = v, name
-		elseif runnerUp == nil or v > runnerUp then
-			runnerUp = v
+		local v
+		if def.stat then v = def.stat(s) else v = s[def.most] end
+		if type(v) == "number" and v >= def.min
+			and not (def.share and v < def.share * s.drops)
+			and not (def.runShare and v < def.runShare * resolved)
+			and not (def.qualify and not def.qualify(s)) then
+			table.insert(out, { name = name, value = v })
 		end
 	end
-	if not bestName then return {}, nil, 0 end
-	if runnerUp and best - runnerUp < (def.lead or 1) then return {}, nil, 0 end -- a tie, or too close to call
-	local s = stats[bestName]
-	if best < def.min then return {}, nil, 0 end
-	if def.share and best < def.share * s.drops then return {}, nil, 0 end
-	if def.runShare and best < def.runShare * resolved then return {}, nil, 0 end
-	if def.qualify and not def.qualify(s) then return {}, nil, 0 end
-	return { bestName }, best, best / def.min
+	table.sort(out, function(a, b)
+		if a.value ~= b.value then return a.value > b.value end
+		return a.name < b.name
+	end)
+	return out, out[1] and out[1].value / def.min or 0
 end
 
--- Returns a list of awards: { key, title, icon, text, players = { {name, class}, ... } }, most impressive
--- first, and the per-player stats.
+-- Returns a list of awards: { key, title, icon, text, players = { { name, class, isSelf }, ... } }, most
+-- impressive first, and the per-player stats.
 function Titles.Compute(session)
 	local stats, resolved = Titles.Stats(session)
 	local found = {}
 	for i, def in ipairs(Titles.List) do
-		local names, value, score = candidates(def, stats, resolved)
-		if #names > 0 then
-			table.insert(found, { def = def, names = names, value = value, score = score, order = i })
+		local ranked, score = candidates(def, stats, resolved)
+		if #ranked > 0 then
+			table.insert(found, { def = def, ranked = ranked, score = score, order = i })
 		end
 	end
 	table.sort(found, function(a, b)
@@ -244,18 +283,21 @@ function Titles.Compute(session)
 	local awards, taken = {}, {}
 	for _, f in ipairs(found) do
 		if #awards >= MAX_AWARDS then break end
-		local players = {}
-		for _, name in ipairs(f.names) do
-			if not taken[name] then
-				table.insert(players, { name = name, class = stats[name].class })
+		-- Its best players (all of them, if they're tied) who don't have an award yet.
+		local players, value = {}, nil
+		for _, c in ipairs(f.ranked) do
+			if value == nil then value = c.value end
+			if c.value ~= value then break end
+			if not taken[c.name] then
+				local s = stats[c.name]
+				table.insert(players, { name = c.name, class = s.class, isSelf = s.isSelf })
 			end
 		end
 		if #players > 0 then
-			table.sort(players, function(a, b) return a.name < b.name end)
 			for _, p in ipairs(players) do taken[p.name] = true end
 			table.insert(awards, {
 				key = f.def.key, title = f.def.title, icon = f.def.icon, players = players,
-				text = f.def.text(f.value, stats[players[1].name]),
+				text = f.def.text(value, stats[players[1].name]),
 			})
 		end
 	end

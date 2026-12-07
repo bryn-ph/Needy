@@ -1,5 +1,6 @@
 -- The Stats page of the Run Report: totals for the run, then a line per player. Just the numbers, no jokes.
--- Luck is explained in Core/Titles.lua (countLuck).
+-- Each player's average, highest and lowest roll are in their line's tooltip. Luck is explained in
+-- Core/Titles.lua (countLuck).
 local _, ns = ...
 
 local StatsPage = {}
@@ -36,9 +37,6 @@ local COLUMNS = {
 	{ key = "greeds", label = ns.Choices.greed.label, width = 42 },
 	{ key = "passes", label = ns.Choices.pass.label, width = 38 },
 	{ key = "noRolls", label = "Missed", width = 48 },
-	{ key = "average", label = "Avg", width = 38 },
-	{ key = "high", label = "High", width = 38 },
-	{ key = "low", label = "Low", width = 36 },
 }
 
 local function rounded(v)
@@ -61,22 +59,21 @@ local function yourLuckText(s)
 		W.GOLD_HEX, s.contestWins, s.expected, r * 255, g * 255, b * 255, text)
 end
 
-local function luckTooltip(self)
-	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+local function playerTooltip(self)
 	local s = self.player and self.player.stats
-	if s then
-		GameTooltip:SetText(ns.ColorName(self.player.name, s.class), 1, 1, 1)
-		if s.contests > 0 then
-			local text, r, g, b = luckText(ns.Titles.Luck(s))
-			GameTooltip:AddDoubleLine("Won", tostring(s.contestWins))
-			GameTooltip:AddDoubleLine("Expected", ("%.1f"):format(s.expected))
-			GameTooltip:AddDoubleLine("Luck", text, nil, nil, nil, r, g, b)
-		else
-			GameTooltip:AddLine("No contested rolls.", nil, nil, nil, true)
-		end
-	else
-		GameTooltip:SetText("Luck", 1, 1, 1)
-		GameTooltip:AddLine("Items won vs. even odds.", nil, nil, nil, true)
+	if not s then return end
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetText(ns.ColorName(self.player.name, s.class), 1, 1, 1)
+	if s.rollCount > 0 then
+		GameTooltip:AddDoubleLine("Average roll", rounded(s.rollSum / s.rollCount), nil, nil, nil, 1, 1, 1)
+		GameTooltip:AddDoubleLine("Highest", rounded(s.high), nil, nil, nil, 1, 1, 1)
+		GameTooltip:AddDoubleLine("Lowest", rounded(s.low), nil, nil, nil, 1, 1, 1)
+	end
+	if s.contests > 0 then
+		local text, r, g, b = luckText(ns.Titles.Luck(s))
+		GameTooltip:AddDoubleLine("Won", tostring(s.contestWins), nil, nil, nil, 1, 1, 1)
+		GameTooltip:AddDoubleLine("Expected", ("%.1f"):format(s.expected), nil, nil, nil, 1, 1, 1)
+		GameTooltip:AddDoubleLine("Luck", text, nil, nil, nil, r, g, b)
 	end
 	GameTooltip:Show()
 end
@@ -118,7 +115,7 @@ local function createLine(parent, width, font)
 	line.name:SetWidth(x - 6)
 	line.name:SetWordWrap(false)
 	line:EnableMouse(true)
-	line:SetScript("OnEnter", luckTooltip)
+	line:SetScript("OnEnter", playerTooltip)
 	line:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	return line
 end
@@ -150,12 +147,7 @@ local function setRow(row, player, i)
 			cell:SetText(text)
 			cell:SetTextColor(r, g, b)
 		else
-			local v
-			if col.key == "average" then
-				v = s.rollCount > 0 and s.rollSum / s.rollCount or nil
-			else
-				v = s[col.key]
-			end
+			local v = s[col.key]
 			cell:SetText(rounded(v))
 			if v == nil or v == 0 then
 				cell:SetTextColor(0.45, 0.45, 0.45) -- fade the blanks so the numbers stand out
@@ -237,7 +229,13 @@ function StatsPage.Create(parent, width)
 
 		local open = totals.unfinished
 		self.note:SetText(open > 0 and ("%d unfinished %s not counted."):format(open, open == 1 and "roll" or "rolls") or "")
+		self.players = #players
 		self.scroll.UpdateThumb()
+	end
+
+	-- How tall the page wants to be, to show every player without scrolling.
+	function page:ContentHeight()
+		return TABLE_TOP + ROW_HEIGHT + 2 + math.max(1, self.players or 0) * ROW_HEIGHT + 22
 	end
 
 	return page
