@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.9.0-beta
 
 - Awards are easier to get, and players tied for one share it. A typical run now shows two to four.
 - New awards: Greedy Goblin, Lucky Charm, Cursed, High Roller, Rock Bottom and Perfectly Average.
