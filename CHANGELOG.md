@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed roll bars getting stuck when you leave the instance mid-roll. They now go after a few seconds.
+
 ## v0.9.0-beta
 
 - Awards are easier to get, and players tied for one share it. A typical run now shows two to four.

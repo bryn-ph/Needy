@@ -695,6 +695,54 @@ run = lua.eval("""function(ns)
   assert(hopeful:IsShown() and hopeful.roll, "a greed that could still win waits for the roll to end")
   tickTo(hopeful, 45)
   assert(released(hopeful), "but not forever")
+
+  -- Leaving the instance mid-roll: bars for rolls you can't take part in any more go after a few seconds,
+  -- open or not; one still open for you stays. A roll the game never closes is closed a little after its end.
+  do
+    local ef = __frames[1]
+    local wasInside, wasInfo = IsInInstance, GetInstanceInfo
+    local open = {}
+    IsInInstance = function() return true, "party" end
+    GetInstanceInfo = function() return "Deep Cave", "party", 1, "Normal", 5, 0, false, 321 end
+    GetActiveLootRollIDs = function() local t = {} for id in pairs(open) do t[#t + 1] = id end return t end
+    local function real(id)
+      open[id] = true
+      ns.LootSource.AddFake({ id = id, rollTime = 60000, endsAt = GetTime() + 60, canNeed = true, canGreed = true,
+        name = "Real Thing", quality = 3, link = "|Hitem:" .. (8800 + id) .. "::::|h[Real Thing]|h" })
+      return barFor(id)
+    end
+    local needed = real(701)
+    needed.roll.myChoice, open[701] = "need", nil
+    ns.LootSource.Close(701)
+    ns.Fire("DROP_UPDATE", { key = "left701", link = "|Hitem:8801::::|h[Real Thing]|h",
+      rolls = { Tester = { choice = "need", roll = 40, isSelf = true }, Grim = { choice = "none" } } })
+    local untouched = real(702)
+    local stillYours = real(703)
+    ef.__scripts.OnEvent(ef, "ZONE_CHANGED_NEW_AREA")
+    tickTo(needed, 5)
+    assert(needed:IsShown() and needed.roll, "moving about inside changes nothing")
+    IsInInstance = function() return false, "none" end
+    open[702] = nil -- the game took it away when you left
+    ef.__scripts.OnEvent(ef, "PLAYER_ENTERING_WORLD")
+    assert(untouched.roll.closed and untouched.roll.left, "left: a roll that's gone is closed")
+    assert(not untouched.status:GetText():find("Waiting"), "and doesn't say it's waiting")
+    assert(stillYours.roll and not stillYours.roll.closed, "one still open for you stays")
+    for _ = 1, 10 do
+      __advance(0.5)
+      for _, b in ipairs({ needed, untouched, stillYours }) do
+        if b.roll then ns.RollFrame.UpdateBar(b) end
+      end
+    end
+    assert(released(needed) and released(untouched), "left: the bars go in a few seconds, not at the roll's end")
+    -- The game never sends the close: a few seconds past the end, it's closed anyway, and goes.
+    tickTo(stillYours, 47)
+    assert(stillYours.roll and not stillYours.roll.closed, "open until its time's up")
+    tickTo(stillYours, 7)
+    assert(not stillYours.roll or stillYours.roll.closed, "then closed")
+    tickTo(stillYours, 5)
+    assert(released(stillYours), "and gone")
+    IsInInstance, GetInstanceInfo, GetActiveLootRollIDs = wasInside, wasInfo, nil
+  end
   local st = ns.Titles.Stats({ drops = { { key = "z", winner = "Grim", rolls = {
     ["Tester-Realm"] = { choice = "need", roll = 3, isSelf = true }, Grim = { choice = "need", roll = 90 } } } } })
   assert(st["Tester-Realm"].isSelf and not st.Grim.isSelf, "stats know which player is you")

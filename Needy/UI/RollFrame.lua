@@ -483,7 +483,7 @@ local function rosterLine(bar)
 		if mine and not bar.selfRoll then
 			text = text .. ("|c%sYou: %s|r   "):format(W.GOLD_HEX, ns.Choices[mine].label)
 		end
-		if bar.roll and bar.roll.closed then
+		if bar.roll and bar.roll.closed and not bar.roll.left then
 			text = text .. ("|c%sWaiting for the others...|r"):format(W.GREY_HEX)
 		end
 		bar.status:SetText(text)
@@ -578,10 +578,12 @@ local function myChoice(bar)
 	return bar.roll.myChoice
 end
 
--- You can't win this one: you passed, or greeded when someone else needed.
+-- You can't win this one: you passed, greeded when someone else needed, the roll closed before you chose,
+-- or you left the instance before it finished.
 local function outOfIt(bar)
+	if bar.roll.left then return true end
 	local choice = myChoice(bar)
-	if choice == "pass" then return true end
+	if choice == "pass" or (choice == nil and bar.roll.closed) then return true end
 	if choice ~= "greed" or not bar.drop then return false end
 	for name, r in pairs(bar.drop.rolls) do
 		if r.choice == "need" and not ns.IsMe(name, r) then return true end
@@ -710,6 +712,10 @@ function RollFrame.UpdateBar(bar)
 		bar.timer:SetStatusBarColor(ns.Themes.TimerColor(frac))
 		setWarning(bar, ns.settings.warnBars and not roll.myChoice and not roll.closed
 			and left > 0 and left <= WARN_SECONDS * 1000)
+		-- The game normally closes a roll itself; if it hasn't a few seconds past the end, it never will.
+		if not roll.isTest and not roll.closed and roll.endsAt and GetTime() > roll.endsAt + 3 then
+			ns.LootSource.Close(roll.id)
+		end
 	end
 	if bar.awaitMineUntil and GetTime() >= bar.awaitMineUntil then
 		bar.gaveUpOnMine = true
@@ -759,7 +765,30 @@ local function barForRoll(rollID)
 	end
 end
 
+-- The party or raid instance you're in, or nil.
+local function instanceNow()
+	local inside, kind = IsInInstance()
+	if not inside or (kind ~= "party" and kind ~= "raid") then return nil end
+	local _, _, _, _, _, _, _, id = GetInstanceInfo()
+	return id
+end
+
+-- After a loading screen: rolls from an instance you've left won't get a result you'll hear about, so their
+-- bars stop waiting. One that's still open for you stays, to roll on.
+local function onZone()
+	local here = instanceNow()
+	for _, bar in ipairs(bars) do
+		local roll = bar.roll
+		if roll and not roll.isTest and not bar.resultShown and roll.instanceID ~= here
+			and not (not roll.closed and ns.LootSource.IsOpen(roll)) then
+			roll.left = true
+			if roll.closed then refreshBar(bar) else ns.LootSource.Close(roll.id) end
+		end
+	end
+end
+
 local function onRollStart(roll)
+	if not roll.isTest then roll.instanceID = instanceNow() end
 	local bar = table.remove(pool) or createBar()
 	bar.roll, bar.drop, bar.fadeAt, bar.selfRoll, bar.resultShown = roll, nil, nil, nil, nil
 	bar.awaitMineUntil, bar.gaveUpOnMine, bar.wonShown, bar.outAt, bar.closedAt, bar.fading = nil, nil, nil, nil, nil, nil
@@ -858,6 +887,8 @@ function RollFrame.Init()
 			refreshBar(bar)
 		end
 	end)
+	ns.On("PLAYER_ENTERING_WORLD", onZone)
+	ns.On("ZONE_CHANGED_NEW_AREA", onZone)
 end
 
 function RollFrame.ApplySettings()
