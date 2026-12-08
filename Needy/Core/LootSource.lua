@@ -87,6 +87,23 @@ function LootSource.TimeLeft(roll)
 	return GetLootRollTimeLeft and GetLootRollTimeLeft(roll.id) or 0
 end
 
+-- Is the roll still waiting on your choice? For a real roll, that's the game's list of open rolls, or
+-- failing that, time left on it.
+function LootSource.IsOpen(roll)
+	if roll.isTest then return not roll.closed end
+	if GetActiveLootRollIDs then
+		local ok, ids = pcall(GetActiveLootRollIDs)
+		if ok and type(ids) == "table" then
+			for _, id in ipairs(ids) do
+				if id == roll.id then return true end
+			end
+			return false
+		end
+	end
+	local left = GetLootRollTimeLeft and GetLootRollTimeLeft(roll.id)
+	return type(left) == "number" and not ns.IsSecret(left) and left > 0
+end
+
 -- The player clicked one of the roll buttons.
 function LootSource.Choose(roll, choice)
 	roll.myChoice = choice
