@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.9.1-beta
 
 - Fixed roll bars getting stuck when you leave the instance mid-roll. They now go after a few seconds.
 
